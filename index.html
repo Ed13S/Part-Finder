@@ -46,8 +46,8 @@ table{width:100%;border-collapse:collapse;font-size:12px}td,th{padding:3px 4px;t
 <section class="left">
  <div class="card"><h2><i>01</i>Add parts</h2>
   <textarea id="paste" placeholder="One per line:&#10;2x ESP32-C3 dev board | WiFi + BLE&#10;10 x 10k resistor 0805&#10;AD9833 module&#10;&#10;…or paste MakeSpec JSON"></textarea>
-  <div class="row" style="margin-top:6px"><button class="p" id="add">Add to list</button><button id="imp">Import from MakeSpec</button></div>
-  <div class="mut" style="font-size:12px;margin-top:6px">MakeSpec can also open this page with <code>#parts=…</code> (see snippet below).</div></div>
+  <div class="row" style="margin-top:6px"><button class="p" id="add">Add to list</button><button id="up">Upload file</button><button id="imp">From MakeSpec</button><input type="file" id="file" accept=".json,.spec,.txt,.csv,.md,application/json,text/*" multiple hidden></div>
+  <div class="mut" style="font-size:12px;margin-top:6px">Upload or drag a MakeSpec <b>.spec</b> / <b>.json</b> file (or .txt / .csv) anywhere on this page.</div></div>
  <div class="card"><h2><i>02</i>Project context</h2>
   <label>MCU / main board</label><input type="text" id="mcu" placeholder="ESP32, Arduino Uno…">
   <label>Logic level</label><select id="logic"><option>3.3</option><option>5</option></select>
@@ -55,19 +55,13 @@ table{width:100%;border-collapse:collapse;font-size:12px}td,th{padding:3px 4px;t
   <label>Priority</label><select id="prio"><option value="bal">Balanced</option><option value="cheap">Cheapest</option><option value="fast">Fastest</option><option value="real">Genuine / reliable</option></select>
   <label>Budget (AUD, optional)</label><input type="text" id="budget">
   <label>Suppliers</label><div id="supToggles"></div></div>
- <div class="card"><h2><i>03</i>AI check (optional)</h2>
-  <div class="mut" style="font-size:12px;margin-bottom:4px">Uses your Gemini key, stored only in this browser. Gives a suitability verdict, better search terms and alternatives.</div>
+ <div class="card"><h2><i>03</i>Live prices &amp; AI check</h2>
+  <div class="mut" style="font-size:12px;margin-bottom:4px">Uses your Gemini key (stored only in this browser) with Google Search to find current prices, offers and stock from each supplier, plus a suitability verdict. Prices are AI-found: always confirm on the supplier link.</div>
   <label>Gemini API key</label><input type="password" id="key"><label>Model</label><input type="text" id="model" value="gemini-2.5-flash">
-  <div class="row" style="margin-top:6px"><button class="p" id="ai">Check all parts</button><span id="aist" class="mut"></span></div></div>
- <div class="card"><h2><i>04</i>MakeSpec hook</h2><div class="mut" style="font-size:12px">Add to MakeSpec's parts view:</div>
-<textarea readonly style="min-height:90px;font:11px monospace">function openPartFinder(parts){ // parts: [{name,qty,notes}]
-  const h=btoa(unescape(encodeURIComponent(JSON.stringify(parts))));
-  localStorage.setItem('makespec_parts',JSON.stringify(parts));
-  window.open('part-finder/index.html#parts='+h,'_blank');
-}</textarea></div>
+  <div class="row" style="margin-top:6px"><button class="p" id="px">Find prices &amp; offers</button><button id="ai">Suitability check</button><span id="aist" class="mut"></span></div></div>
 </section>
 <section class="parts"><div id="warnsProj"></div><div id="list"></div></section>
-<section><div class="card"><h2><i>05</i>Shopping list</h2><div id="shop"></div>
+<section><div class="card"><h2><i>04</i>Shopping list</h2><div id="shop"></div>
  <div class="row" style="margin-top:8px"><button id="copy">Copy</button><button id="csv">CSV</button><button id="json">JSON</button><button onclick="print()">Print</button></div></div></section>
 </main>
 <div class="tb"><div>Part Finder<b>Sheet 1 of 1 · Rev 0 · Status Draft</b></div><div>© By Eddie Singh<b>A MakeSpec tool</b></div></div>
@@ -154,8 +148,9 @@ function render(){
   <input type="text" value="${esc(p.notes)}" data-f="notes" placeholder="Specs / notes (voltage, package, interface…)" style="margin-top:6px">
   ${w.map(x=>`<div class="w ${x[0]}">${esc(x[1])}</div>`).join('')}
   ${p.ai?`<div class="w ai">🤖 <b>${esc(p.ai.verdict)}</b> ${esc(p.ai.notes||'')}${p.ai.alternatives?.length?'<br>Alternatives: '+esc(p.ai.alternatives.join(', ')):''}</div>`:''}
+  ${p.extra&&p.extra.length?`<div class="w ai">Other offers: ${p.extra.map(o=>`<a href="${esc(o.url)}" target="_blank" rel="noopener" style="color:var(--acc)">${esc(o.supplier)} ${o.price?money(o.price):''}</a>`).join(' · ')}</div>`:''}
   <div class="sup">${SUP.filter(s=>S.on.includes(s.id)).map(s=>`<div class="s ${p.pick===s.id?'pick':''} ${r===s.id?'rec':''}" title="${esc(s.note)}">
-   <a href="${s.u}${q}" target="_blank" rel="noopener">${s.n} ↗</a>${r===s.id?'<small style="color:var(--ok)">★ suggested</small>':'<small>&nbsp;</small>'}
+   <a href="${p.link&&p.link[s.id]?esc(p.link[s.id]):s.u+q}" target="_blank" rel="noopener">${s.n} ↗</a>${r===s.id?'<small style="color:var(--ok)">★ suggested</small>':(p.est&&p.est[s.id]?'<small style="color:var(--hi)">found by AI</small>':'<small>&nbsp;</small>')}${p.stock&&p.stock[s.id]?'<small>'+esc(p.stock[s.id])+'</small>':''}
    <div class="row">$<input type="number" step="0.01" min="0" data-price="${s.id}" value="${p.price[s.id]??''}" placeholder="ea"><label style="margin:0"><input type="radio" name="pk${p.id}" data-pick="${s.id}" ${p.pick===s.id?'checked':''}> buy</label></div></div>`).join('')}</div></div>`}).join(''):
   '<div class="card mut">No parts yet. Paste a list, or import from MakeSpec.</div>';
  shop()}
@@ -174,7 +169,7 @@ function dl(name,txt,type){const a=document.createElement('a');a.href=URL.create
 document.addEventListener('change',e=>{const t=e.target,card=t.closest('.part'),p=card&&S.parts.find(x=>x.id===card.dataset.id);
  if(t.dataset.sup){const i=S.on.indexOf(t.dataset.sup);i<0?S.on.push(t.dataset.sup):S.on.splice(i,1)}
  else if(p&&t.dataset.f){p[t.dataset.f]=t.dataset.f==='qty'?Math.max(1,+t.value||1):t.value}
- else if(p&&t.dataset.price){const v=parseFloat(t.value);v>0?p.price[t.dataset.price]=v:delete p.price[t.dataset.price];if(v>0&&!p.pick)p.pick=t.dataset.price}
+ else if(p&&t.dataset.price){const v=parseFloat(t.value);if(p.est)delete p.est[t.dataset.price];v>0?p.price[t.dataset.price]=v:delete p.price[t.dataset.price];if(v>0&&!p.pick)p.pick=t.dataset.price}
  else if(p&&t.dataset.pick){p.pick=t.dataset.pick}
  else if(t.id in {mcu:1,logic:1,vin:1,prio:1,budget:1,key:1,model:1}){S.ctx[t.id]=t.value}
  else return;save();render()});
@@ -197,6 +192,46 @@ Parts:\n`+S.parts.map((p,i)=>`${i}: ${p.qty}x ${p.name} (${p.notes})`).join('\n'
   const j=await r.json();if(!r.ok)throw new Error(j.error?.message||r.status);
   const out=JSON.parse(j.candidates[0].content.parts[0].text);out.forEach(o=>{const p=S.parts[o.i];if(p)p.ai={verdict:o.verdict,notes:o.notes,search:o.search,alternatives:o.alternatives}});
   st.textContent='Done';save();render()}catch(e){st.textContent='Failed: '+e.message}};
+
+// ---------- file upload ----------
+function harvest(o,out,ctx,d=0){if(!o||d>6)return;
+ if(Array.isArray(o)){if(o.length&&o.every(x=>typeof x==='string')&&d>0){}
+  o.forEach(x=>{if(x&&typeof x==='object'&&!Array.isArray(x)&&(x.name||x.part||x.component||x.title)&&!x.parts&&!x.bom)out.push(x);else harvest(x,out,ctx,d+1)});return}
+ if(typeof o==='object'){for(const k in o){const v=o[k],kl=k.toLowerCase();
+  if(/^(mcu|microcontroller|board)$/.test(kl)&&typeof v==='string'&&!ctx.mcu)ctx.mcu=v;
+  if(/(parts|bom|components|materials|shopping|hardware|electronics)/.test(kl)&&Array.isArray(v)){v.forEach(x=>{if(typeof x==='string')out.push({name:x});else if(x&&typeof x==='object')out.push(x)})}
+  else if(v&&typeof v==='object')harvest(v,out,ctx,d+1)}}}
+async function readFiles(files){let all=[],ctx={};
+ for(const f of files){const t=await f.text();let got=[];
+  try{const j=JSON.parse(t),out=[];harvest(j,out,ctx);got=out.map(norm).filter(Boolean)}catch(e){got=parseLines(t)}
+  all.push(...got)}
+ const seen=new Set(S.parts.map(p=>p.name.toLowerCase()));all=all.filter(p=>!seen.has(p.name.toLowerCase()));
+ if(ctx.mcu&&!S.ctx.mcu)S.ctx.mcu=ctx.mcu;
+ if(!all.length)return alert('No parts found in that file. Try pasting its contents instead.');
+ addParts(all)}
+$('#up').onclick=()=>$('#file').click();
+$('#file').onchange=e=>{readFiles([...e.target.files]);e.target.value=''};
+['dragover','drop'].forEach(ev=>document.addEventListener(ev,e=>{e.preventDefault();if(ev==='drop'&&e.dataTransfer.files.length)readFiles([...e.dataTransfer.files])}));
+// ---------- live prices (Gemini + Google Search grounding) ----------
+const supId=n=>{n=(n||'').toLowerCase();const m=SUP.find(s=>n.includes(s.n.toLowerCase().split(' ')[0]));return m&&m.id};
+async function gem(prompt,search){const c=S.ctx;
+ const body={contents:[{parts:[{text:prompt}]}]};if(search)body.tools=[{google_search:{}}];else body.generationConfig={responseMimeType:'application/json'};
+ const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(c.model)}:generateContent?key=${encodeURIComponent(c.key)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const j=await r.json();if(!r.ok)throw new Error(j.error?.message||r.status);
+ const t=j.candidates[0].content.parts.map(p=>p.text||'').join('');const m=t.match(/\[[\s\S]*\]/);if(!m)throw new Error('No data returned');return JSON.parse(m[0])}
+$('#px').onclick=async()=>{const c=S.ctx,st=$('#aist');if(!c.key)return alert('Enter a Gemini API key first.');
+ const todo=S.parts.filter(p=>p.status==='need');if(!todo.length)return;const names=SUP.filter(s=>S.on.includes(s.id)).map(s=>s.n).join(', ');
+ try{for(let i=0;i<todo.length;i+=3){const ch=todo.slice(i,i+3);st.textContent=`Searching ${i+1}–${Math.min(i+3,todo.length)} of ${todo.length}…`;
+  const out=await gem(`Find current prices in AUD (Australia) for these electronic parts. Search these suppliers where they sell it: ${names}. Use real product pages only. For each part return the best 1-2 listings per supplier, including any current sale/offer or bulk discount, and stock status. If the part is not sold there, omit it. Price must be PER UNIT in AUD (convert if needed, say so in note). Never invent a price or URL.
+Return ONLY a JSON array: [{"i":<index>,"offers":[{"supplier":"","price_aud":0,"url":"","stock":"in stock|low|out|unknown","note":"pack size / offer / shipping"}]}]
+Parts:\n`+ch.map((p,k)=>`${k}: ${p.qty}x ${p.name} (${p.notes})`).join('\n'),true);
+  out.forEach(o=>{const p=ch[o.i];if(!p||!Array.isArray(o.offers))return;p.link=p.link||{};p.est=p.est||{};p.stock=p.stock||{};p.extra=[];
+   const best={};o.offers.forEach(x=>{const id=supId(x.supplier),pr=+x.price_aud;if(!/^https?:/.test(x.url||''))return;
+    if(id&&S.on.includes(id)){if(pr>0&&!(p.price[id]&&!p.est[id])&&(!best[id]||pr<best[id].price_aud))best[id]=x}else p.extra.push({supplier:x.supplier,price:pr||0,url:x.url})});
+   Object.entries(best).forEach(([id,x])=>{p.price[id]=+x.price_aud;p.link[id]=x.url;p.est[id]=true;p.stock[id]=[x.stock,x.note].filter(Boolean).join(' · ').slice(0,60)});
+   if(Object.keys(best).length&&!p.pick){const id=Object.keys(best).sort((a,b)=>best[a].price_aud-best[b].price_aud)[0];p.pick=id}});
+  save();render()}
+  st.textContent='Prices found – verify on the supplier page before buying.'}catch(e){st.textContent='Failed: '+e.message}};
 // ---------- hash import ----------
 (function(){const m=location.hash.match(/parts=([^&]+)/);if(!m)return;
  try{const j=JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1])))));S.parts.push(...(Array.isArray(j)?j:j.parts||[]).map(norm).filter(Boolean));history.replaceState(null,'',location.pathname);save()}catch(e){console.warn('bad parts hash',e)}})();

@@ -56,8 +56,10 @@ table{width:100%;border-collapse:collapse;font-size:12px}td,th{padding:3px 4px;t
   <label>Budget (AUD, optional)</label><input type="text" id="budget">
   <label>Suppliers</label><div id="supToggles"></div></div>
  <div class="card"><h2><i>03</i>Live prices &amp; AI check</h2>
-  <div class="mut" style="font-size:12px;margin-bottom:4px">Uses your Gemini key (stored only in this browser) with Google Search to find current prices, offers and stock from each supplier, plus a suitability verdict. Prices are AI-found: always confirm on the supplier link.</div>
-  <label>Gemini API key</label><input type="password" id="key"><label>Model</label><input type="text" id="model" value="gemini-2.5-flash">
+  <div class="mut" style="font-size:12px;margin-bottom:4px">Optional. Bring your own Gemini or OpenRouter key (stored only in this browser) and an AI with web search will try to find prices and offers. These are best guesses: always confirm on the supplier link. Or just type prices in yourself.</div>
+  <label>Provider</label><select id="prov"><option value="gemini">Google Gemini</option><option value="or">OpenRouter</option></select>
+  <div id="gbox"><label>Gemini API key</label><input type="password" id="key"><label>Model</label><input type="text" id="model"></div>
+  <div id="obox"><label>OpenRouter API key</label><input type="password" id="orkey" placeholder="sk-or-…"><label>Model (web search is added automatically)</label><input type="text" id="ormodel" placeholder="google/gemini-2.5-flash"></div>
   <div class="row" style="margin-top:6px"><button class="p" id="px">Find prices &amp; offers</button><button id="ai">Suitability check</button><span id="aist" class="mut"></span></div></div>
 </section>
 <section class="parts"><div id="warnsProj"></div><div id="list"></div></section>
@@ -78,7 +80,7 @@ const SUP=[
 {id:'mou',n:'Mouser',u:'https://au.mouser.com/c/?q=',c:2,f:3,r:5,note:'Genuine ICs, wide range'},
 {id:'alt',n:'Altronics',u:'https://www.altronics.com.au/search/?q=',c:2,f:5,r:5,note:'Local, enclosures, power, mains'}];
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let S={parts:[],on:SUP.map(s=>s.id),ctx:{mcu:'',logic:'3.3',vin:'',prio:'bal',budget:'',key:'',model:'gemini-2.5-flash'}};
+let S={parts:[],on:SUP.map(s=>s.id),ctx:{mcu:'',logic:'3.3',vin:'',prio:'bal',budget:'',key:'',model:'gemini-2.5-flash',prov:'gemini',orkey:'',ormodel:'google/gemini-2.5-flash'}};
 const save=()=>{try{localStorage.setItem('partfinder',JSON.stringify(S))}catch(e){}};
 try{const x=JSON.parse(localStorage.getItem('partfinder')||'null');if(x){S=Object.assign(S,x);S.ctx=Object.assign({},S.ctx,x.ctx)}}catch(e){}
 const uid=()=>Math.random().toString(36).slice(2,9);
@@ -136,7 +138,7 @@ function rec(p){const a=SUP.filter(s=>S.on.includes(s.id)).sort((a,b)=>score(p,b
 // ---------- render ----------
 const money=n=>'$'+(+n).toFixed(2);
 function render(){
- const c=S.ctx;$('#mcu').value=c.mcu;$('#logic').value=c.logic;$('#vin').value=c.vin;$('#prio').value=c.prio;$('#budget').value=c.budget;$('#key').value=c.key;$('#model').value=c.model;
+ const c=S.ctx;$('#mcu').value=c.mcu;$('#logic').value=c.logic;$('#vin').value=c.vin;$('#prio').value=c.prio;$('#budget').value=c.budget;$('#key').value=c.key;$('#model').value=c.model;$('#prov').value=c.prov;$('#orkey').value=c.orkey;$('#ormodel').value=c.ormodel;$('#gbox').style.display=c.prov==='gemini'?'':'none';$('#obox').style.display=c.prov==='or'?'':'none';
  $('#supToggles').innerHTML=SUP.map(s=>`<label class="tg"><input type="checkbox" data-sup="${s.id}" ${S.on.includes(s.id)?'checked':''}> ${s.n}</label>`).join('');
  const pw=projChecks();$('#warnsProj').innerHTML=pw.length?`<div class="card"><h2><i>!</i>Project checks</h2>${pw.map(x=>`<div class="w warn">${esc(x)}</div>`).join('')}</div>`:'';
  $('#list').innerHTML=S.parts.length?S.parts.map(p=>{
@@ -171,7 +173,7 @@ document.addEventListener('change',e=>{const t=e.target,card=t.closest('.part'),
  else if(p&&t.dataset.f){p[t.dataset.f]=t.dataset.f==='qty'?Math.max(1,+t.value||1):t.value}
  else if(p&&t.dataset.price){const v=parseFloat(t.value);if(p.est)delete p.est[t.dataset.price];v>0?p.price[t.dataset.price]=v:delete p.price[t.dataset.price];if(v>0&&!p.pick)p.pick=t.dataset.price}
  else if(p&&t.dataset.pick){p.pick=t.dataset.pick}
- else if(t.id in {mcu:1,logic:1,vin:1,prio:1,budget:1,key:1,model:1}){S.ctx[t.id]=t.value}
+ else if(t.id in {mcu:1,logic:1,vin:1,prio:1,budget:1,key:1,model:1,prov:1,orkey:1,ormodel:1}){S.ctx[t.id]=t.value}
  else return;save();render()});
 document.addEventListener('click',e=>{const d=e.target.closest('[data-del]');if(d){S.parts=S.parts.filter(p=>p.id!==d.closest('.part').dataset.id);save();render()}});
 $('#add').onclick=()=>{addParts(parseLines($('#paste').value));$('#paste').value=''};
@@ -182,17 +184,13 @@ $('#csv').onclick=()=>{const r=[['Qty','Part','Supplier','Unit AUD','Line AUD','
 $('#json').onclick=()=>dl('parts.json',JSON.stringify(S.parts,null,2),'application/json');
 window.addEventListener('message',e=>{if(e.data&&e.data.makespecParts)addParts(e.data.makespecParts.map(norm).filter(Boolean))});
 // ---------- AI ----------
-$('#ai').onclick=async()=>{const c=S.ctx;if(!c.key)return alert('Enter a Gemini API key first.');if(!S.parts.length)return;
+$('#ai').onclick=async()=>{const c=S.ctx;if(needKey()||!S.parts.length)return;
  const st=$('#aist');st.textContent='Checking…';
  const prompt=`You are an electronics sourcing assistant. Project context: MCU=${c.mcu||'unknown'}, logic ${c.logic}V, supply ${c.vin||'unknown'}. Location Australia (AUD).
 For each part judge suitability (voltage/logic level, interface, package, current, availability) and give the best generic search term for a supplier site and up to 2 alternatives.
 Return ONLY JSON: [{"i":<index>,"verdict":"Good|Caution|Unsuitable","notes":"<=160 chars","search":"short search query","alternatives":["..."]}]
 Parts:\n`+S.parts.map((p,i)=>`${i}: ${p.qty}x ${p.name} (${p.notes})`).join('\n');
- try{const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(c.model)}:generateContent?key=${encodeURIComponent(c.key)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json'}})});
-  const j=await r.json();if(!r.ok)throw new Error(j.error?.message||r.status);
-  const out=JSON.parse(j.candidates[0].content.parts[0].text);out.forEach(o=>{const p=S.parts[o.i];if(p)p.ai={verdict:o.verdict,notes:o.notes,search:o.search,alternatives:o.alternatives}});
-  st.textContent='Done';save();render()}catch(e){st.textContent='Failed: '+e.message}};
-
+  try{const out=await gem(prompt,false);out.forEach(o=>{const p=S.parts[o.i];if(p)p.ai={verdict:o.verdict,notes:o.notes,search:o.search,alternatives:o.alternatives}});st.textContent='Done';save();render()}catch(e){st.textContent='Failed: '+e.message}};
 // ---------- file upload ----------
 function harvest(o,out,ctx,d=0){if(!o||d>6)return;
  if(Array.isArray(o)){if(o.length&&o.every(x=>typeof x==='string')&&d>0){}
@@ -214,12 +212,18 @@ $('#file').onchange=e=>{readFiles([...e.target.files]);e.target.value=''};
 ['dragover','drop'].forEach(ev=>document.addEventListener(ev,e=>{e.preventDefault();if(ev==='drop'&&e.dataTransfer.files.length)readFiles([...e.dataTransfer.files])}));
 // ---------- live prices (Gemini + Google Search grounding) ----------
 const supId=n=>{n=(n||'').toLowerCase();const m=SUP.find(s=>n.includes(s.n.toLowerCase().split(' ')[0]));return m&&m.id};
-async function gem(prompt,search){const c=S.ctx;
- const body={contents:[{parts:[{text:prompt}]}]};if(search)body.tools=[{google_search:{}}];else body.generationConfig={responseMimeType:'application/json'};
- const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(c.model)}:generateContent?key=${encodeURIComponent(c.key)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
- const j=await r.json();if(!r.ok)throw new Error(j.error?.message||r.status);
- const t=j.candidates[0].content.parts.map(p=>p.text||'').join('');const m=t.match(/\[[\s\S]*\]/);if(!m)throw new Error('No data returned');return JSON.parse(m[0])}
-$('#px').onclick=async()=>{const c=S.ctx,st=$('#aist');if(!c.key)return alert('Enter a Gemini API key first.');
+async function gem(prompt,search){const c=S.ctx;let t;
+ if(c.prov==='or'){
+  const body={model:c.ormodel||'google/gemini-2.5-flash',messages:[{role:'user',content:prompt}]};if(search)body.plugins=[{id:'web',max_results:8}];
+  const r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+c.orkey,'HTTP-Referer':location.origin,'X-Title':'Part Finder'},body:JSON.stringify(body)});
+  const j=await r.json();if(!r.ok||j.error)throw new Error(j.error?.message||r.status);t=j.choices[0].message.content}
+ else{
+  const body={contents:[{parts:[{text:prompt}]}]};if(search)body.tools=[{google_search:{}}];
+  const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(c.model)}:generateContent?key=${encodeURIComponent(c.key)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const j=await r.json();if(!r.ok)throw new Error(j.error?.message||r.status);t=j.candidates[0].content.parts.map(p=>p.text||'').join('')}
+ const m=t.match(/\[[\s\S]*\]/);if(!m)throw new Error('Model did not return price data. Try another model.');return JSON.parse(m[0])}
+const needKey=()=>{const c=S.ctx;if(c.prov==='or'?!c.orkey:!c.key){alert('Enter your '+(c.prov==='or'?'OpenRouter':'Gemini')+' API key first.');return true}};
+$('#px').onclick=async()=>{const c=S.ctx,st=$('#aist');if(needKey())return;
  const todo=S.parts.filter(p=>p.status==='need');if(!todo.length)return;const names=SUP.filter(s=>S.on.includes(s.id)).map(s=>s.n).join(', ');
  try{for(let i=0;i<todo.length;i+=3){const ch=todo.slice(i,i+3);st.textContent=`Searching ${i+1}–${Math.min(i+3,todo.length)} of ${todo.length}…`;
   const out=await gem(`Find current prices in AUD (Australia) for these electronic parts. Search these suppliers where they sell it: ${names}. Use real product pages only. For each part return the best 1-2 listings per supplier, including any current sale/offer or bulk discount, and stock status. If the part is not sold there, omit it. Price must be PER UNIT in AUD (convert if needed, say so in note). Never invent a price or URL.
